@@ -1,4 +1,4 @@
-﻿# microfluidic-sim 설치 (Windows PowerShell)
+# microfluidic-sim 설치 (Windows PowerShell)
 # 실행: irm https://raw.githubusercontent.com/huntinghawk9999-blip/microfluidic-sim-skill/main/install.ps1 | iex
 $ErrorActionPreference = "Stop"
 $py = Get-Command python -ErrorAction SilentlyContinue
