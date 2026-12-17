@@ -1,0 +1,13 @@
+{
+  "name": "microfluidic-sim",
+  "owner": {
+    "name": "huntinghawk9999-blip"
+  },
+  "plugins": [
+    {
+      "name": "microfluidic-sim",
+      "source": "./",
+      "description": "미세유체 step emulsification · 간질유동 · 비드 내 세포 성장 시뮬레이션"
+    }
+  ]
+}

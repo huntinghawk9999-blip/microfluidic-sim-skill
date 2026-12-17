@@ -1,0 +1,18 @@
+{
+  "name": "microfluidic-sim",
+  "version": "0.1.0",
+  "description": "Step emulsification bead sizing & inverse design, hydrostatic interstitial-flow CFD approximation, and in-bead cell growth / necrotic-core simulation with automatic plots.",
+  "author": {
+    "name": "huntinghawk9999-blip"
+  },
+  "repository": "https://github.com/huntinghawk9999-blip/microfluidic-sim-skill",
+  "license": "MIT",
+  "keywords": [
+    "microfluidics",
+    "step-emulsification",
+    "droplet",
+    "hydrogel",
+    "cell-growth",
+    "simulation"
+  ]
+}
