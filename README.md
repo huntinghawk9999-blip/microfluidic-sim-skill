@@ -12,7 +12,19 @@
 
 ## 설치
 
-Claude Code에서:
+**한 줄 설치 스크립트** (파이썬 라이브러리 + 플러그인을 한 번에 설치하고 사용법을 출력):
+
+Windows PowerShell
+```
+irm https://raw.githubusercontent.com/huntinghawk9999-blip/microfluidic-sim-skill/main/install.ps1 | iex
+```
+
+macOS / Linux
+```
+curl -fsSL https://raw.githubusercontent.com/huntinghawk9999-blip/microfluidic-sim-skill/main/install.sh | bash
+```
+
+또는 Claude Code 안에서 직접:
 
 ```
 /plugin marketplace add huntinghawk9999-blip/microfluidic-sim-skill
