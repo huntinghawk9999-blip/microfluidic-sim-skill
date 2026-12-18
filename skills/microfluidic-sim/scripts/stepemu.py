@@ -1,7 +1,7 @@
 """모듈 A: Step emulsification 액적/비드 크기 예측·영역 판별·역설계 (반경험 스케일링 모델)."""
 import numpy as np
 from matplotlib.patches import Rectangle, Circle
-from common import plt, fmt
+from common import plt, fmt, rng_for
 
 
 def _base(p):
@@ -69,6 +69,16 @@ def compute(p):
     res = dict(mode=mode, qper=qper, Qtot_mLh=qper * N * 3.6e9, dP_mbar=dP / 100, Pcap_mbar=b["Pcap"] / 100,
                Ca=ca, Ca_crit=b["ca_crit"], lam=b["lam"], x=x, D_um=D * 1e6, Df_um=Df * 1e6, cv=float(cv_pct(ca, b, p)),
                f_nozzle=f, f_total=f * N, regime=regime, Bo=Bo, warnings=warn, b=b)
+    if int(p.get("mc_n") or 0) > 0 and qper > 0:
+        rng = rng_for(p, 1)
+        n = int(p["mc_n"])
+        qs = qper * np.clip(1 + p["q_noise"] * rng.standard_normal(n), 0.01, None)
+        cas = ca_of(qs, b)
+        Ds = d_over_h(cas, b, p) * b["h"] * (1 + cv_pct(cas, b, p) / 100 * rng.standard_normal(n))
+        Ds = Ds[Ds > 0] * (1 - p["shrink"]) * 1e6
+        res["mc"] = dict(D=Ds, mean=float(Ds.mean()), cv=float(Ds.std() / Ds.mean() * 100),
+                         p5=float(np.percentile(Ds, 5)), p95=float(np.percentile(Ds, 95)),
+                         blow=float((cas >= b["ca_crit"]).mean() * 100))
     if p.get("D_target_um"):
         res["inverse"] = inverse(p, b)
     return res
@@ -100,6 +110,11 @@ def summary(p, r):
             ("임계 Ca", r["Ca_crit"], "-"), ("Ca/임계", r["x"], "-"), ("유동 영역", r["regime"], ""),
             ("액적 직경", r["D_um"], "µm"), ("최종 비드 직경", r["Df_um"], "µm"), ("예상 CV", r["cv"], "%"),
             ("노즐당 생성 빈도", r["f_nozzle"], "Hz"), ("총 생성 속도", r["f_total"], "개/s"), ("Bond 수", r["Bo"], "-")]
+    if "mc" in r:
+        m = r["mc"]
+        rows += [("[난수] 표본 수", len(m["D"]), "개"), ("[난수] 표본 평균 직경", m["mean"], "µm"),
+                 ("[난수] 표본 CV", m["cv"], "%"), ("[난수] 5–95% 범위", f"{fmt(m['p5'])}–{fmt(m['p95'])}", "µm"),
+                 ("[난수] blow-up 액적 비율", m["blow"], "%")]
     if "inverse" in r:
         i = r["inverse"]
         rows += [("[역설계] 권장 h", i["h_um"], "µm"), ("[역설계] 권장 w", i["w_um"], "µm"),
@@ -179,6 +194,9 @@ def plot(p, r, prev, out):
     a.grid(alpha=0.3, which="both")
     # distribution
     a = ax[1, 1]
+    if "mc" in r:
+        a.hist(r["mc"]["D"], bins=60, density=True, color="C0", alpha=0.3,
+               label=f"난수 표본 {len(r['mc']['D'])}개 (seed {p.get('seed')})")
     for pp, rr, col, ls, lab in sets:
         m, s = rr["Df_um"], max(rr["Df_um"] * rr["cv"] / 100, 1e-6)
         xs = np.linspace(m - 4 * s, m + 4 * s, 300)
@@ -188,7 +206,7 @@ def plot(p, r, prev, out):
         a.axvline(p["D_target_um"], color="purple", ls="-.", label="목표")
     a.set_xlabel("최종 비드 직경 (µm)")
     a.set_ylabel("확률 밀도")
-    a.set_title("예상 크기 분포 (정규분포 근사)")
+    a.set_title("예상 크기 분포 (선 = 정규 근사, 막대 = 난수 표본)")
     a.legend(fontsize=8)
     fig.suptitle(f"Step emulsification — {r['regime']}", fontsize=14)
     fig.tight_layout()

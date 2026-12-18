@@ -1,7 +1,7 @@
 """모듈 C(세포): 구형 비드 내부 산소 반응-확산 + 산소 제한 로지스틱 성장 + 괴사."""
 import numpy as np
 from scipy.linalg import solve_banded
-from common import plt, fmt, trapz
+from common import plt, fmt, trapz, rng_for
 
 
 def _o2(rho, r, dr, p, c0=None):
@@ -46,11 +46,16 @@ def compute(p):
     snap = max(1, nt // 200)
     rho, c = np.full(n, rho0), None
     w = 4 * np.pi * r**2
+    Vw = trapz(w, r)
+    Ls, necs = [], []
     ts, rhos, cs, tot = [], [], [], []
     t_nec = None
     for k in range(nt + 1):
         c = _o2(rho, r, dr, p, c)
         dead = c < p["cnec_mM"]
+        if k < nt:
+            Ls.append(trapz(w * c / (p["Kg_mM"] + c), r) / Vw)
+            necs.append(trapz(w * dead, r) / Vw)
         if t_nec is None and dead.any():
             t_nec = k * dt / 3600
         if k % snap == 0 or k == nt:
@@ -62,6 +67,26 @@ def compute(p):
     V = 4 / 3 * np.pi * R**3
     ts = np.array(ts)
     ref = V * rmax / (1 + (rmax / rho0 - 1) * np.exp(-g * ts * 3600))
+    mc = None
+    if int(p.get("mc_n") or 0) > 0:
+        # 비드마다: 처음 세포 수 ~ 포아송, 이후 분열·사멸을 확률적으로(tau-leaping).
+        # 산소 제한과 괴사 비율은 위 결정론 계산의 비드 평균값을 쓴다.
+        rng = rng_for(p, 3)
+        m = int(p["mc_n"])
+        Nmax = V_ * rmax if (V_ := 4 / 3 * np.pi * R**3) else 1
+        n = rng.poisson(V_ * rho0, m).astype(np.int64)
+        n0 = n.copy()
+        traj = []
+        for k in range(nt):
+            if k % snap == 0:
+                traj.append(np.percentile(n, [5, 50, 95]))
+            lam_b = n * g * Ls[k] * np.clip(1 - n / Nmax, 0, None) * dt
+            n = n + rng.poisson(lam_b) - rng.binomial(n, min(kd * necs[k] * dt, 1.0))
+            n = np.maximum(n, 0)
+        traj.append(np.percentile(n, [5, 50, 95]))
+        mc = dict(n0=n0, n=n, traj=np.array(traj), empty0=float((n0 == 0).mean()), empty_end=float((n == 0).mean()),
+                  med=float(np.median(n)), p5=float(np.percentile(n, 5)), p95=float(np.percentile(n, 95)),
+                  cv=float(n.std() / n.mean() * 100) if n.mean() > 0 else 0.0)
     r_nec = float(r[dead].max() * 1e6) if dead.any() else 0.0
     lam0 = V * rho0
     warn = []
@@ -73,7 +98,7 @@ def compute(p):
                 nec_frac=(r_nec / (R * 1e6)) ** 3 if r_nec else 0.0, t_nec=t_nec,
                 Dc_seed=float(d_crit_um(rho0, p)), Dc_max=float(d_crit_um(rmax, p)),
                 Dc_end=float(d_crit_um(max(tot[-1] / V, rho0), p)), warnings=warn,
-                empty=float(np.exp(-lam0)))
+                empty=float(np.exp(-lam0)), mc=mc)
 
 
 def summary(p, r):
@@ -81,7 +106,17 @@ def summary(p, r):
             ("최종 세포 수/비드", r["Nend"], "개"), ("증식 배수", r["fold"], "배"), ("빈 비드 비율 (포아송)", r["empty"] * 100, "%"),
             ("중심 최저 산소", r["cmin"], "mM"), ("괴사 시작 시점", r["t_nec"] if r["t_nec"] is not None else "없음", "h"),
             ("최종 괴사 코어 반지름", r["r_nec"], "µm"), ("괴사 부피 비율", r["nec_frac"] * 100, "%"),
-            ("괴사 없는 최대 직경 (초기 밀도)", r["Dc_seed"], "µm"), ("괴사 없는 최대 직경 (최대 밀도)", r["Dc_max"], "µm")]
+            ("괴사 없는 최대 직경 (초기 밀도)", r["Dc_seed"], "µm"), ("괴사 없는 최대 직경 (최대 밀도)", r["Dc_max"], "µm")] + _mc_rows(r)
+
+
+def _mc_rows(r):
+    m = r.get("mc")
+    if not m:
+        return []
+    return [("[난수] 비드 수", len(m["n"]), "개"), ("[난수] 처음 빈 비드", m["empty0"] * 100, "%"),
+            ("[난수] 끝까지 빈 비드", m["empty_end"] * 100, "%"),
+            ("[난수] 최종 세포 수 중앙값 (5–95%)", f"{fmt(m['med'])} ({fmt(m['p5'])}–{fmt(m['p95'])})", "개"),
+            ("[난수] 비드 간 편차 CV", m["cv"], "%")]
 
 
 def _disk(a, fig, r, prof, title, cmap, label, vmin=None, vmax=None):
@@ -102,6 +137,10 @@ def plot(p, r, prev, out):
     for pp, rr, col, ls, lab in sets:
         a.semilogy(rr["ts"], rr["tot"], color=col, ls=ls, lw=2, label=f"{lab} (D={fmt(rr['D_um'])} µm)")
     a.semilogy(r["ts"], r["ref"], "C2:", label="산소 제한 없을 때 (로지스틱)")
+    if r.get("mc"):
+        tr = np.maximum(r["mc"]["traj"], 0.1)
+        a.fill_between(r["ts"], tr[:, 0], tr[:, 2], color="C1", alpha=0.2, label="난수: 비드 5–95% 범위")
+        a.semilogy(r["ts"], tr[:, 1], "C1--", lw=1.5, label=f"난수: 중앙값 (seed {p.get('seed')})")
     if r["t_nec"] is not None:
         a.axvline(r["t_nec"], color="k", ls=":", label=f"괴사 시작 {fmt(r['t_nec'])} h")
     a.set_xlabel("시간 (h)"); a.set_ylabel("비드당 세포 수"); a.set_title("세포 성장 곡선"); a.legend(fontsize=8); a.grid(alpha=0.3, which="both")
@@ -141,4 +180,23 @@ def plot(p, r, prev, out):
     path = out / "C_cell_growth.png"
     fig.savefig(path)
     plt.close(fig)
-    return [path]
+    paths = [path]
+    if r.get("mc"):
+        m = r["mc"]
+        fig, ax = plt.subplots(1, 2, figsize=(13, 4.8))
+        mx = int(max(m["n0"].max(), 1))
+        ax[0].hist(m["n0"], bins=np.arange(-0.5, mx + 1.5, max(1, mx // 40)), color="C0", alpha=0.8)
+        ax[0].set_title(f"처음 비드당 세포 수 (포아송) — 빈 비드 {fmt(m['empty0'] * 100)}%")
+        ax[0].set_xlabel("세포 수"); ax[0].set_ylabel("비드 개수")
+        lo, hi = int(m["n"].min()), int(max(m["n"].max(), 1))
+        ax[1].hist(m["n"], bins=np.arange(lo - 0.5, hi + 1.5, max(1, (hi - lo) // 50 + 1)), color="C1", alpha=0.8)
+        ax[1].axvline(m["med"], color="k", ls="--", label=f"중앙값 {fmt(m['med'])}")
+        ax[1].set_title(f"{fmt(p['t_end_h'])} h 후 비드당 세포 수 — 비드 간 CV {fmt(m['cv'])}%")
+        ax[1].set_xlabel("세포 수"); ax[1].legend()
+        fig.suptitle(f"비드 {len(m['n'])}개 난수 시뮬레이션 (seed {p.get('seed')})", fontsize=13)
+        fig.tight_layout()
+        p2 = out / "C_cell_random.png"
+        fig.savefig(p2)
+        plt.close(fig)
+        paths.append(p2)
+    return paths

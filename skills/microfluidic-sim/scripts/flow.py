@@ -3,7 +3,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import spsolve
 from matplotlib.patches import Rectangle
-from common import plt, fmt
+from common import plt, fmt, rng_for
 
 
 def _harm(a, b):
@@ -34,6 +34,12 @@ def compute(p):
     pitch = pd + pg
     gap = band & (((X - margin) % pitch) >= pd)
     K[gap] = Kgel
+    if (p.get("k_het") or 0) > 0:
+        from scipy.ndimage import gaussian_filter
+        fld = gaussian_filter(rng_for(p, 2).standard_normal((ny, nx)), max(p["k_corr_um"] / dx, 0.5))
+        fld = fld / (fld.std() + 1e-30) * p["k_het"]
+        mk = gel | gap
+        K[mk] = Kgel * np.exp(fld[mk] - p["k_het"] ** 2 / 2)  # 평균 투과도는 유지
     # 조립: div(K grad p) = 0, 채널 양 끝(저장소) Dirichlet
     n = nx * ny
     idx = np.arange(n).reshape(ny, nx)
@@ -78,7 +84,8 @@ def summary(p, r):
             ("겔 내 평균 유속", r["u_mean"], "µm/s"), ("겔 내 유속 균일도 CV", r["u_cv"], "%"),
             ("1D Darcy 추정 유속", r["u_an"], "µm/s"), ("필러 틈 최대 유속", r["u_gap_max"], "µm/s"),
             ("겔 통과 유량", r["Q_nLh"], "nL/h"), ("산소 Péclet 수", r["Pe"], "-"),
-            ("세포 전단응력 추정", r["tau_dyn"], "dyn/cm²"), ("격자", f"{r['nx']}×{r['ny']} (Δ={fmt(r['dx'])} µm)", "")]
+            ("세포 전단응력 추정", r["tau_dyn"], "dyn/cm²"),
+            ("겔 불균일도 k_het", f"{fmt(p['k_het'])}" + (f" (seed {p.get('seed')})" if (p.get("k_het") or 0) > 0 else " (균일)"), ""), ("격자", f"{r['nx']}×{r['ny']} (Δ={fmt(r['dx'])} µm)", "")]
 
 
 def plot(p, r, prev, out):

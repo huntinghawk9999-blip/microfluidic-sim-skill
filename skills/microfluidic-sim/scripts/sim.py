@@ -20,7 +20,7 @@ from common import DEFAULTS, defaults, fmt  # noqa: E402
 import stepemu, flow, cellgrowth  # noqa: E402
 
 MODS = {"emu": stepemu, "flow": flow, "cell": cellgrowth}
-GROUP = {"emu": ("A", "A*"), "flow": ("B",), "cell": ("C", "A", "A*")}
+GROUP = {"emu": ("A", "A*", "R"), "flow": ("B", "R"), "cell": ("C", "A", "A*", "R")}
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")
@@ -39,7 +39,7 @@ def parse_value(k, s, cur):
         return cur[k] - float(s[2:])
     try:
         v = float(s)
-        return int(v) if isinstance(DEFAULTS[k][0], int) else v
+        return int(v) if (isinstance(DEFAULTS[k][0], int) or k == "seed") else v
     except ValueError:
         return s
 
@@ -72,6 +72,10 @@ def main():
             print(f"| {k} | {fmt(cur[k])}{mark} | {u} | {g} | {d} |")
         sf.write_text(json.dumps(st, ensure_ascii=False, indent=1), encoding="utf-8")
         return
+    seed_auto = cur.get("seed") is None
+    if seed_auto:
+        import numpy as np
+        cur["seed"] = int(np.random.SeedSequence().entropy % (2**31))
     mods = ["emu", "flow", "cell"] if a.module == "all" else [a.module]
     out = wd / (datetime.datetime.now().strftime("%Y%m%d-%H%M%S") + "_" + a.module)
     out.mkdir(parents=True, exist_ok=True)
@@ -82,6 +86,8 @@ def main():
                  and DEFAULTS[k][0] is not None and not DEFAULTS[k][2].endswith("*")]
     if defaulted:
         md += ["**기본값으로 채운 항목:** " + ", ".join(f"{k}={fmt(cur[k])}{DEFAULTS[k][1]}" for k in defaulted), ""]
+    md += [f"**난수 시드:** {cur['seed']} " + (f"(자동으로 정함 — 같은 결과를 다시 보려면 `seed={cur['seed']}`)"
+           if seed_auto else "(지정값 — 같은 시드면 같은 결과)"), ""]
     images = []
     for m in mods:
         mod = MODS[m]
@@ -90,7 +96,7 @@ def main():
         if pp is not None:
             pp = {**defaults(), **pp}
         keys = [k for k in DEFAULTS if DEFAULTS[k][2] in GROUP[m]]
-        diff = pp is not None and any(pp.get(k) != cur.get(k) for k in keys)
+        diff = pp is not None and any(pp.get(k) != cur.get(k) for k in keys if not (seed_auto and k == "seed"))
         prev = (pp, mod.compute(pp)) if diff and not a.no_compare else None
         images += mod.plot(cur, res, prev, out)
         rows = mod.summary(cur, res)
