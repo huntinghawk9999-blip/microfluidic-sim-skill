@@ -1,6 +1,6 @@
 {
   "name": "microfluidic-sim",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Step emulsification bead sizing & inverse design, hydrostatic interstitial-flow CFD approximation, and in-bead cell growth / necrotic-core simulation with automatic plots.",
   "author": {
     "name": "huntinghawk9999-blip"
